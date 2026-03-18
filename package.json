@@ -74,9 +74,18 @@
       }
     }
   },
+  "bin": {
+    "copilot-lm-api": "./dist/bin/cli.js"
+  },
+  "files": [
+    "dist/",
+    "out/"
+  ],
   "scripts": {
     "vscode:prepublish": "npm run compile",
     "compile": "tsc -p ./",
+    "compile:standalone": "tsc -p ./tsconfig.standalone.json",
+    "build": "npm run compile && npm run compile:standalone && node -e \"const fs=require('fs'),f='dist/bin/cli.js';fs.writeFileSync(f,'#!/usr/bin/env node\\n'+fs.readFileSync(f,'utf8'));require('fs').chmodSync(f,'755');\"",
     "watch": "tsc -watch -p ./",
     "package": "vsce package"
   },

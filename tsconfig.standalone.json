@@ -1,0 +1,27 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "outDir": "./dist",
+    "rootDir": ".",
+    "declaration": false
+  },
+  "include": [
+    "src/webui.ts",
+    "src/api/httpClient.ts",
+    "src/standalone/**/*",
+    "bin/**/*"
+  ],
+  "exclude": [
+    "node_modules",
+    "src/extension.ts",
+    "src/server.ts",
+    "src/analysis",
+    "src/config",
+    "src/monitor",
+    "src/storage",
+    "src/webview",
+    "src/types",
+    "src/api/githubClient.ts",
+    "src/api/gitlabClient.ts"
+  ]
+}
