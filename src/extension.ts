@@ -1,5 +1,5 @@
 import * as vscode from "vscode";
-import { ApiServer } from "./server";
+import { ApiServer, ServerCallbacks } from "./server";
 import { StorageManager } from "./storage/storageManager";
 import { ConfigManager } from "./config/configManager";
 import { LmAnalyzer } from "./analysis/lmAnalyzer";
@@ -19,10 +19,50 @@ function getServerConfig(): { host: string; port: number; autoStart: boolean } {
   };
 }
 
+function makeCallbacks(context: vscode.ExtensionContext): ServerCallbacks {
+  return {
+    getSettings() {
+      const cfg = vscode.workspace.getConfiguration();
+      return {
+        port: cfg.get<number>("copilotLmApi.port", 3100),
+        host: cfg.get<string>("copilotLmApi.host", "127.0.0.1"),
+        autoStart: cfg.get<boolean>("copilotLmApi.autoStart", true),
+        selectedModel: cfg.get<string>("prMonitor.selectedModel", ""),
+      };
+    },
+    async saveSettings(patch) {
+      const cfg = vscode.workspace.getConfiguration();
+      const target = vscode.ConfigurationTarget.Global;
+      if (patch.port !== undefined)         { await cfg.update("copilotLmApi.port",         patch.port,         target); }
+      if (patch.host !== undefined)         { await cfg.update("copilotLmApi.host",         patch.host,         target); }
+      if (patch.autoStart !== undefined)    { await cfg.update("copilotLmApi.autoStart",    patch.autoStart,    target); }
+      if (patch.selectedModel !== undefined){ await cfg.update("prMonitor.selectedModel",   patch.selectedModel, target); }
+    },
+    stopServer() {
+      stopServer();
+    },
+    async restartServer(port, host) {
+      stopServer();
+      apiServer = new ApiServer();
+      apiServer.setCallbacks(makeCallbacks(context));
+      try {
+        await apiServer.start(host, port);
+        const url = `http://${host === "0.0.0.0" ? "localhost" : host}:${port}`;
+        updateStatusBar(true, url);
+      } catch (err: unknown) {
+        apiServer = null;
+        updateStatusBar(false);
+        vscode.window.showErrorMessage(`Copilot LM API failed to restart: ${(err as Error).message}`);
+      }
+    },
+  };
+}
+
 async function startServer(context: vscode.ExtensionContext): Promise<void> {
   if (apiServer?.isRunning()) return;
   const { host, port } = getServerConfig();
   apiServer = new ApiServer();
+  apiServer.setCallbacks(makeCallbacks(context));
   try {
     await apiServer.start(host, port);
     const url = `http://${host === "0.0.0.0" ? "localhost" : host}:${port}`;

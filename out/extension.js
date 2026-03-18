@@ -53,11 +53,59 @@ function getServerConfig() {
         autoStart: cfg.get("autoStart", true),
     };
 }
+function makeCallbacks(context) {
+    return {
+        getSettings() {
+            const cfg = vscode.workspace.getConfiguration();
+            return {
+                port: cfg.get("copilotLmApi.port", 3100),
+                host: cfg.get("copilotLmApi.host", "127.0.0.1"),
+                autoStart: cfg.get("copilotLmApi.autoStart", true),
+                selectedModel: cfg.get("prMonitor.selectedModel", ""),
+            };
+        },
+        async saveSettings(patch) {
+            const cfg = vscode.workspace.getConfiguration();
+            const target = vscode.ConfigurationTarget.Global;
+            if (patch.port !== undefined) {
+                await cfg.update("copilotLmApi.port", patch.port, target);
+            }
+            if (patch.host !== undefined) {
+                await cfg.update("copilotLmApi.host", patch.host, target);
+            }
+            if (patch.autoStart !== undefined) {
+                await cfg.update("copilotLmApi.autoStart", patch.autoStart, target);
+            }
+            if (patch.selectedModel !== undefined) {
+                await cfg.update("prMonitor.selectedModel", patch.selectedModel, target);
+            }
+        },
+        stopServer() {
+            stopServer();
+        },
+        async restartServer(port, host) {
+            stopServer();
+            apiServer = new server_1.ApiServer();
+            apiServer.setCallbacks(makeCallbacks(context));
+            try {
+                await apiServer.start(host, port);
+                const url = `http://${host === "0.0.0.0" ? "localhost" : host}:${port}`;
+                updateStatusBar(true, url);
+            }
+            catch (err) {
+                apiServer = null;
+                updateStatusBar(false);
+                vscode.window.showErrorMessage(`Copilot LM API failed to restart: ${err.message}`);
+            }
+        },
+    };
+}
 async function startServer(context) {
     if (apiServer?.isRunning())
         return;
     const { host, port } = getServerConfig();
     apiServer = new server_1.ApiServer();
+    apiServer.setCallbacks(makeCallbacks(context));
     try {
         await apiServer.start(host, port);
         const url = `http://${host === "0.0.0.0" ? "localhost" : host}:${port}`;

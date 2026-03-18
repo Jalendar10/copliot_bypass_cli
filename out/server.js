@@ -250,7 +250,7 @@ async function handleSimpleChat(req, res, token) {
         sendError(res, 500, err.message);
     }
 }
-async function handleRequest(req, res, token) {
+async function handleRequest(req, res, token, callbacks) {
     const url = new URL(req.url ?? "/", "http://localhost");
     const method = req.method?.toUpperCase() ?? "GET";
     // Handle CORS preflight
@@ -312,6 +312,58 @@ async function handleRequest(req, res, token) {
         const js = getWebUIScript();
         res.writeHead(200, { "Content-Type": "application/javascript; charset=utf-8", "Content-Length": Buffer.byteLength(js), ...corsHeaders() });
         res.end(js);
+        return;
+    }
+    // GET /api/settings — return current extension settings
+    if (method === "GET" && url.pathname === "/api/settings") {
+        if (!callbacks) {
+            return sendError(res, 503, "Settings not available");
+        }
+        sendJson(res, 200, callbacks.getSettings());
+        return;
+    }
+    // POST /api/settings — save settings to VSCode config
+    if (method === "POST" && url.pathname === "/api/settings") {
+        if (!callbacks) {
+            return sendError(res, 503, "Settings not available");
+        }
+        try {
+            const raw = await readBody(req);
+            const patch = JSON.parse(raw);
+            await callbacks.saveSettings(patch);
+            sendJson(res, 200, { ok: true, settings: callbacks.getSettings() });
+        }
+        catch (err) {
+            sendError(res, 400, err.message);
+        }
+        return;
+    }
+    // POST /api/server/stop — stop the API server
+    if (method === "POST" && url.pathname === "/api/server/stop") {
+        if (!callbacks) {
+            return sendError(res, 503, "Not available");
+        }
+        sendJson(res, 200, { ok: true });
+        setImmediate(() => callbacks.stopServer());
+        return;
+    }
+    // POST /api/server/restart — restart with (optionally new) port/host
+    if (method === "POST" && url.pathname === "/api/server/restart") {
+        if (!callbacks) {
+            return sendError(res, 503, "Not available");
+        }
+        try {
+            const raw = await readBody(req);
+            const body = raw ? JSON.parse(raw) : {};
+            const current = callbacks.getSettings();
+            const port = typeof body.port === "number" ? body.port : current.port;
+            const host = typeof body.host === "string" ? body.host : current.host;
+            sendJson(res, 200, { ok: true, port, host });
+            setImmediate(() => callbacks.restartServer(port, host));
+        }
+        catch (err) {
+            sendError(res, 400, err.message);
+        }
         return;
     }
     sendError(res, 404, `Route not found: ${method} ${url.pathname}`);
@@ -411,7 +463,7 @@ nav{background:var(--bg2);border-bottom:1px solid var(--border);display:flex;pad
 .loading{color:var(--fg2);font-size:13px;font-style:italic}
 
 /* Settings */
-.settings-grid{display:grid;grid-template-columns:1fr 1fr;gap:28px;max-width:780px}
+.settings-grid{display:grid;grid-template-columns:1fr 1fr;gap:28px;max-width:860px}
 .settings-group{background:var(--bg2);border:1px solid var(--border);border-radius:8px;padding:20px}
 .settings-group h3{font-size:13px;font-weight:600;margin-bottom:16px;padding-bottom:10px;border-bottom:1px solid var(--border)}
 .field{margin-bottom:14px}
@@ -419,6 +471,16 @@ nav{background:var(--bg2);border-bottom:1px solid var(--border);display:flex;pad
 .range-row input{flex:1}
 .range-row span{min-width:36px;text-align:right;font-size:12px}
 .copy-ok{color:#4ec9b0;font-size:11px;margin-left:8px;display:none}
+.toggle-row{display:flex;align-items:center;gap:10px;margin-bottom:14px}
+.toggle-row input[type=checkbox]{width:auto;flex-shrink:0}
+.toggle-row label{margin:0;font-size:13px;color:var(--fg)}
+.settings-msg{font-size:12px;padding:8px 12px;border-radius:4px;margin-top:12px}
+.settings-msg.ok{background:#1a3d2e;color:#4ec9b0;border:1px solid #2a5a3e}
+.settings-msg.err{background:#3d1a1a;color:#f44747;border:1px solid #5a2a2a}
+.ctrl-row{display:flex;gap:10px;flex-wrap:wrap;margin-top:6px}
+.url-row{display:flex;gap:8px}
+.url-row input{flex:1}
+.url-row button{flex-shrink:0}
 
 /* Onboarding */
 .ob-steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px;margin-top:4px}
@@ -578,41 +640,59 @@ console.log(res.choices[<span style="color:#b5cea8">0</span>].message.content);<
   <!-- SETTINGS -->
   <div class="tab-panel" id="tab-settings">
     <div class="page-title">Settings</div>
-    <div class="page-sub">These settings are configured in VSCode. Changes here show current values only.</div>
+    <div class="page-sub">Configure the Copilot LM API server. Save settings, then restart to apply port/host changes.</div>
 
     <div class="settings-grid">
       <div class="settings-group">
         <h3>&#x1F5A7; Server</h3>
-        <div class="field"><label>Server URL</label><input id="cfgUrl" readonly value="Loading..."></div>
-        <div class="field"><label>Host</label><input id="cfgHost" readonly value="127.0.0.1"></div>
-        <div class="field"><label>Port</label><input id="cfgPort" readonly value="3100"></div>
-        <div class="field"><label>Status</label><input readonly value="Running" style="color:#4ec9b0"></div>
-      </div>
-      <div class="settings-group">
-        <h3>&#x1F9E0; Model</h3>
-        <div class="field"><label>Default Model (auto-select if blank)</label><select id="cfgModel" disabled><option>Loading...</option></select></div>
-        <div class="field"><label>Available Models</label><input id="cfgModelCount" readonly value="—"></div>
-        <div style="font-size:11px;color:var(--fg2);margin-top:8px;line-height:1.6">Model selection is managed in VSCode settings.<br>Search: <code>prMonitor.selectedModel</code></div>
-      </div>
-      <div class="settings-group">
-        <h3>&#x1F517; How to configure in VSCode</h3>
-        <div style="font-size:12px;color:var(--fg2);line-height:1.8">
-          1. Press <code>Cmd+,</code> to open Settings<br>
-          2. Search <code>copilotLmApi</code> or <code>prMonitor</code><br>
-          3. Available options:<br>
-          &nbsp;&nbsp;&#x2022; <code>copilotLmApi.port</code> — server port<br>
-          &nbsp;&nbsp;&#x2022; <code>copilotLmApi.host</code> — bind host<br>
-          &nbsp;&nbsp;&#x2022; <code>copilotLmApi.autoStart</code> — auto-start<br>
-          &nbsp;&nbsp;&#x2022; <code>prMonitor.selectedModel</code> — AI model<br>
-          &nbsp;&nbsp;&#x2022; <code>prMonitor.pollIntervalSeconds</code> — poll rate
+        <div class="field">
+          <label>Server URL</label>
+          <div class="url-row">
+            <input id="cfgUrl" readonly value="Loading...">
+            <button class="sec" id="copyUrlBtn" style="padding:8px 12px">&#x29C5; Copy</button>
+          </div>
+        </div>
+        <div class="field"><label>Port</label><input id="cfgPort" type="number" min="1024" max="65535" value="3100"></div>
+        <div class="field"><label>Host</label><input id="cfgHost" value="127.0.0.1"></div>
+        <div class="toggle-row">
+          <input type="checkbox" id="cfgAutoStart">
+          <label for="cfgAutoStart">Auto-start server on VSCode launch</label>
         </div>
       </div>
+
       <div class="settings-group">
-        <h3>&#x1F510; Authentication</h3>
-        <div style="font-size:12px;color:var(--fg2);line-height:1.8">
-          No API key required to use this server.<br><br>
-          GitHub/GitLab tokens for PR Monitor are stored securely in VSCode's <strong>SecretStorage</strong> — add them via the PR Monitor dashboard in VSCode.<br><br>
-          To open the dashboard:<br>
+        <h3>&#x1F9E0; Default Model</h3>
+        <div class="field">
+          <label>Default Model (empty = auto-select best available)</label>
+          <select id="cfgModel"><option value="">Auto-select</option></select>
+        </div>
+        <div class="field"><label>Available Models</label><input id="cfgModelCount" readonly value="—"></div>
+        <div style="font-size:11px;color:var(--fg2);margin-top:8px;line-height:1.6">
+          The selected model is used for all API requests by default.<br>
+          Callers can still override it per-request via the <code>model</code> field.
+        </div>
+      </div>
+
+      <div class="settings-group">
+        <h3>&#x1F4BE; Save &amp; Control</h3>
+        <div style="font-size:12px;color:var(--fg2);margin-bottom:14px;line-height:1.6">
+          Port/host changes require a restart.<br>
+          Model and auto-start apply immediately after Save.
+        </div>
+        <div class="ctrl-row">
+          <button id="saveSettingsBtn">&#x2714; Save Settings</button>
+          <button class="sec" id="restartBtn">&#x21BA; Restart Server</button>
+          <button class="danger" id="stopBtn">&#x25A0; Stop Server</button>
+        </div>
+        <div id="settingsMsg" style="display:none"></div>
+      </div>
+
+      <div class="settings-group">
+        <h3>&#x2139;&#xFE0F; Status</h3>
+        <div class="field"><label>Server Status</label><input id="cfgStatus" readonly value="Running" style="color:#4ec9b0"></div>
+        <div style="font-size:12px;color:var(--fg2);margin-top:8px;line-height:1.8">
+          No API key needed to call this server.<br><br>
+          GitHub/GitLab tokens are stored in VSCode's SecretStorage.<br>
           <code>Cmd+Shift+P</code> &rarr; <code>PR Monitor: Open Dashboard</code>
         </div>
       </div>
@@ -652,6 +732,7 @@ function getWebUIScript() {
     var panel = document.getElementById('tab-' + name);
     if (panel) panel.classList.add('active');
     if (!modelsLoaded) loadModels();
+    if (name === 'settings') loadSettings();
   }
 
   document.querySelectorAll('.nav-btn[data-tab]').forEach(function(btn) {
@@ -815,6 +896,103 @@ function getWebUIScript() {
     this.style.height = Math.min(this.scrollHeight, 120) + 'px';
   });
 
+  // ── Settings ───────────────────────────────────────────
+  function showSettingsMsg(text, isErr) {
+    var el = document.getElementById('settingsMsg');
+    el.textContent = text;
+    el.className = 'settings-msg ' + (isErr ? 'err' : 'ok');
+    el.style.display = 'block';
+    if (!isErr) setTimeout(function() { el.style.display = 'none'; }, 3000);
+  }
+
+  function loadSettings() {
+    fetch(origin + '/api/settings')
+      .then(function(r) { return r.json(); })
+      .then(function(s) {
+        document.getElementById('cfgPort').value = s.port;
+        document.getElementById('cfgHost').value = s.host;
+        document.getElementById('cfgAutoStart').checked = !!s.autoStart;
+        document.getElementById('cfgStatus').value = 'Running';
+        document.getElementById('cfgStatus').style.color = '#4ec9b0';
+        var sel = document.getElementById('cfgModel');
+        sel.value = s.selectedModel || '';
+      })
+      .catch(function() {
+        document.getElementById('cfgStatus').value = 'Unavailable';
+        document.getElementById('cfgStatus').style.color = 'var(--red)';
+      });
+  }
+
+  document.getElementById('saveSettingsBtn').addEventListener('click', function() {
+    var patch = {
+      port: parseInt(document.getElementById('cfgPort').value, 10),
+      host: document.getElementById('cfgHost').value.trim(),
+      autoStart: document.getElementById('cfgAutoStart').checked,
+      selectedModel: document.getElementById('cfgModel').value
+    };
+    fetch(origin + '/api/settings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(patch)
+    })
+    .then(function(r) { return r.json(); })
+    .then(function(d) {
+      if (d.ok) showSettingsMsg('Settings saved. Restart the server to apply port/host changes.', false);
+      else showSettingsMsg(d.error ? d.error.message : 'Failed to save.', true);
+    })
+    .catch(function(err) { showSettingsMsg('Error: ' + err.message, true); });
+  });
+
+  document.getElementById('copyUrlBtn').addEventListener('click', function() {
+    var url = document.getElementById('cfgUrl').value;
+    navigator.clipboard.writeText(url).catch(function() {
+      var ta = document.createElement('textarea');
+      ta.value = url; document.body.appendChild(ta); ta.select();
+      document.execCommand('copy'); document.body.removeChild(ta);
+    });
+    this.textContent = 'Copied!';
+    var btn = this;
+    setTimeout(function() { btn.textContent = '\\u29C5 Copy'; }, 1500);
+  });
+
+  document.getElementById('stopBtn').addEventListener('click', function() {
+    if (!confirm('Stop the Copilot LM API server?')) return;
+    fetch(origin + '/api/server/stop', { method: 'POST' })
+      .then(function() {
+        document.getElementById('cfgStatus').value = 'Stopped';
+        document.getElementById('cfgStatus').style.color = 'var(--red)';
+        showSettingsMsg('Server stopped. Use the VSCode status bar to restart.', false);
+      })
+      .catch(function(err) { showSettingsMsg('Error: ' + err.message, true); });
+  });
+
+  document.getElementById('restartBtn').addEventListener('click', function() {
+    var port = parseInt(document.getElementById('cfgPort').value, 10);
+    var host = document.getElementById('cfgHost').value.trim();
+    var newOrigin = 'http://127.0.0.1:' + port;
+    fetch(origin + '/api/server/restart', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ port: port, host: host })
+    })
+    .then(function(r) { return r.json(); })
+    .then(function(d) {
+      if (!d.ok) { showSettingsMsg('Restart failed.', true); return; }
+      showSettingsMsg('Restarting... reconnecting to ' + newOrigin, false);
+      origin = newOrigin;
+      document.getElementById('cfgUrl').value = newOrigin;
+      document.getElementById('portNum').textContent = String(port);
+      document.getElementById('homePort').textContent = newOrigin;
+      document.getElementById('baseUrl').textContent = '127.0.0.1:' + port;
+      document.getElementById('ob5url').textContent = newOrigin + '/v1';
+      document.getElementById('docsBase').textContent = newOrigin + '/v1';
+      document.getElementById('cfgPort').value = String(port);
+      modelsLoaded = false;
+      setTimeout(function() { loadModels(); loadSettings(); }, 2000);
+    })
+    .catch(function(err) { showSettingsMsg('Error: ' + err.message, true); });
+  });
+
   // Initial load
   loadModels();
 });
@@ -823,6 +1001,10 @@ function getWebUIScript() {
 class ApiServer {
     server = null;
     tokenSource = new vscode.CancellationTokenSource();
+    callbacks = null;
+    setCallbacks(cb) {
+        this.callbacks = cb;
+    }
     async start(host, port) {
         if (this.server) {
             throw new Error("Server is already running");
@@ -830,7 +1012,7 @@ class ApiServer {
         this.tokenSource = new vscode.CancellationTokenSource();
         const token = this.tokenSource.token;
         this.server = http.createServer((req, res) => {
-            handleRequest(req, res, token).catch((err) => {
+            handleRequest(req, res, token, this.callbacks).catch((err) => {
                 console.error("[copilot-lm-api] Unhandled error:", err);
                 if (!res.headersSent) {
                     sendError(res, 500, "Internal server error");
