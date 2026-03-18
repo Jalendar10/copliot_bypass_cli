@@ -1,0 +1,88 @@
+{
+  "name": "copilot-lm-api",
+  "displayName": "PR Monitor — AI Code Review",
+  "description": "AI-powered PR/MR analysis using GitHub Copilot. Auto-analyzes pull requests, posts review comments, and optionally auto-merges based on AI score.",
+  "version": "0.1.0",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": ["Other"],
+  "activationEvents": ["onStartupFinished"],
+  "main": "./out/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "copilot-lm-api.startServer",
+        "title": "Copilot API: Start LM Server"
+      },
+      {
+        "command": "copilot-lm-api.stopServer",
+        "title": "Copilot API: Stop LM Server"
+      },
+      {
+        "command": "copilot-lm-api.showStatus",
+        "title": "Copilot API: Show Status"
+      },
+      {
+        "command": "pr-monitor.openDashboard",
+        "title": "PR Monitor: Open Dashboard"
+      },
+      {
+        "command": "pr-monitor.pollNow",
+        "title": "PR Monitor: Poll Now"
+      }
+    ],
+    "configuration": {
+      "title": "PR Monitor / Copilot LM API",
+      "properties": {
+        "copilotLmApi.port": {
+          "type": "number",
+          "default": 3100,
+          "description": "Port for the local LM API server"
+        },
+        "copilotLmApi.host": {
+          "type": "string",
+          "default": "127.0.0.1",
+          "description": "Host for the local LM API server"
+        },
+        "copilotLmApi.autoStart": {
+          "type": "boolean",
+          "default": true,
+          "description": "Auto-start the LM API server on VSCode launch"
+        },
+        "prMonitor.pollIntervalSeconds": {
+          "type": "number",
+          "default": 60,
+          "description": "How often (seconds) to poll GitHub/GitLab for new PRs"
+        },
+        "prMonitor.mergeMode": {
+          "type": "string",
+          "enum": ["auto", "threshold", "manual"],
+          "default": "threshold",
+          "description": "Default merge mode: auto=always merge, threshold=merge if score>=threshold, manual=never auto-merge"
+        },
+        "prMonitor.defaultThreshold": {
+          "type": "number",
+          "default": 80,
+          "description": "Default score threshold (0-100) for auto-merging PRs"
+        },
+        "prMonitor.selectedModel": {
+          "type": "string",
+          "default": "",
+          "description": "Copilot model to use (empty = auto-select best available)"
+        }
+      }
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run compile",
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "package": "vsce package"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "@types/vscode": "^1.90.0",
+    "typescript": "^5.4.0"
+  }
+}
